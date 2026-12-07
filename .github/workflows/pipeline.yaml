@@ -33,7 +33,7 @@ on:
         required: false
         type: boolean
         default: false
-        description: "Whether to skip the publish step entirely, even the dry run. Useful for packages that are not meant to be published, or to speed up CI when publish checks are not needed."
+        description: "Whether to skip the publish step entirely, even the dry run. Useful for packages that are not meant to be published, or to speed up CI when publish checks are not needed. Always true in draft PRs."
       skip-docs:
         description: "Whether to skip generating docs"
         required: false
@@ -131,17 +131,33 @@ jobs:
 
       - id: check-publish
         run: |
-
-          if [ "${{ inputs.skip-publish }}" = "true" ]; then
-            echo "skip-publish input is true, skipping publish step.";
-            do_publish=0
-          # accept both `publish_to: none`, `publish_to: 'none'`, and `publish_to: "none"`
-          elif [ -f "${{ inputs.path }}/pubspec.yaml" ] && grep -Eq "publish_to:[[:space:]]?(['\"]?)?none\1" "${{ inputs.path }}/pubspec.yaml"; then
+          # Accept both `publish_to: none`, `publish_to: 'none'`, and `publish_to: "none"`
+          if [ -f "${{ inputs.path }}/pubspec.yaml" ] && grep -Eq "publish_to:[[:space:]]?(['\"]?)?none\1" "${{ inputs.path }}/pubspec.yaml"; then
             echo "Skipping publish step.";
             do_publish=0
-          else
-            echo "Running publish step.";
-            do_publish=1
+          # PR logic
+          elif [ "${{ github.event_name }}" = "pull_request" ]; then
+            # If PR draft, skip the publish check
+            if [ "${{ github.event.pull_request.draft }}" = "true" ]; then
+              echo "Draft pull request, skipping publish step.";
+              do_publish=0
+            # Can't skip publish in non-draft PR with a score requirement
+            elif [ "${{ inputs.skip-publish }}" = "true" ] && [ "${{ inputs.min-publish-score }}" -ne 0 ]; then
+              echo "Cannot skip-publish in a package PR with a required min-publish-score";
+              echo "Either remove skip-publish or set min-publish-score to 0";
+              exit 1
+            fi
+          fi
+
+          if [ -z "$do_publish" ]; then
+            # Non-PR: skip if flag is set
+            if [ "${{ inputs.skip-publish }}" = "true" ]; then
+              echo "skip-publish input is true, skipping publish step.";
+              do_publish=0
+            else
+              echo "Running publish step.";
+              do_publish=1
+            fi
           fi
 
           echo "do_publish=$do_publish" >> $GITHUB_OUTPUT
@@ -263,15 +279,15 @@ jobs:
   docs:
     name: "docs"
     if: ${{
-        cancelled() == false && needs.checks.outputs.do_docs == 1 && inputs.skip-docs == false &&
-        ( needs.analyze.result == 'success' || needs.analyze.result == 'skipped' ) &&
-        ( needs.format.result == 'success' || needs.format.result == 'skipped' )
+      cancelled() == false && needs.checks.outputs.do_docs == 1 && inputs.skip-docs == false &&
+      ( needs.analyze.result == 'success' || needs.analyze.result == 'skipped' ) &&
+      ( needs.format.result == 'success' || needs.format.result == 'skipped' )
       }}
     defaults:
       run:
         working-directory: ${{ inputs.path }}
     runs-on: ubuntu-latest
-    needs: [ checks, analyze, format ]
+    needs: [checks, analyze, format]
 
     steps:
       - uses: actions/checkout@v7
@@ -312,10 +328,10 @@ jobs:
     # Needs dart or flutter job to complete successfully, only skipped if either is failed, but not skipped
     needs: [checks, test, analyze, format]
     if: ${{
-        cancelled() == false && needs.checks.outputs.do_publish == 1 &&
-        ( needs.test.result == 'success' || needs.test.result == 'skipped' ) &&
-        ( needs.analyze.result == 'success' || needs.analyze.result == 'skipped' ) &&
-        ( needs.format.result == 'success' || needs.format.result == 'skipped' )
+      cancelled() == false && needs.checks.outputs.do_publish == 1 &&
+      ( needs.test.result == 'success' || needs.test.result == 'skipped' ) &&
+      ( needs.analyze.result == 'success' || needs.analyze.result == 'skipped' ) &&
+      ( needs.format.result == 'success' || needs.format.result == 'skipped' )
       }}
     defaults:
       run:
