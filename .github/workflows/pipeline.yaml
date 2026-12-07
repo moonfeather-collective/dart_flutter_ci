@@ -27,7 +27,7 @@ on:
       min-publish-score:
         required: false
         type: number
-        default: 0
+        default: 160
         description: "Minimum publish score required to pass the publish step. Set to 0 to disable publish score check."
       skip-publish:
         required: false
