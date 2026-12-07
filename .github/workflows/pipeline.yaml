@@ -33,7 +33,7 @@ on:
         required: false
         type: boolean
         default: false
-        description: "Whether to skip the publish step entirely, even the dry run. Useful for packages that are not meant to be published, or to speed up CI when publish checks are not needed."
+        description: "Whether to skip the publish step entirely, even the dry run. Useful for packages that are not meant to be published, or to speed up CI when publish checks are not needed. Always true in draft PRs."
       skip-docs:
         description: "Whether to skip generating docs"
         required: false
@@ -131,13 +131,25 @@ jobs:
 
       - id: check-publish
         run: |
-
-          if [ "${{ inputs.skip-publish }}" = "true" ]; then
-            echo "skip-publish input is true, skipping publish step.";
-            do_publish=0
-          # accept both `publish_to: none`, `publish_to: 'none'`, and `publish_to: "none"`
-          elif [ -f "${{ inputs.path }}/pubspec.yaml" ] && grep -Eq "publish_to:[[:space:]]?(['\"]?)?none\1" "${{ inputs.path }}/pubspec.yaml"; then
+          # Accept both `publish_to: none`, `publish_to: 'none'`, and `publish_to: "none"`
+          if [ -f "${{ inputs.path }}/pubspec.yaml" ] && grep -Eq "publish_to:[[:space:]]?(['\"]?)?none\1" "${{ inputs.path }}/pubspec.yaml"; then
             echo "Skipping publish step.";
+            do_publish=0
+          # PR logic
+          elif [ "${{ github.event_name }}" = "pull_request" ]; then
+            # If PR draft, skip the publish check
+            if [ "${{ github.event.pull_request.draft }}" = "true" ]; then
+              echo "Draft pull request, skipping publish step.";
+              do_publish=0
+            # Can't skip publish in non-draft PR with a score requirement
+            elif [ "${{ inputs.skip-publish }}" = "true" && "${{ inputs.min-publish-score }}" -ne 0 ]; then
+              echo "Cannot skip-publish in a package PR with a required min-publish-score";
+              echo "Either remove skip-publish or set min-publish-score to 0";
+              exit 1
+            fi
+          # Non-PR: skip if flag is set
+          elif [ "${{ inputs.skip-publish }}" = "true" ]; then
+            echo "skip-publish input is true, skipping publish step.";
             do_publish=0
           else
             echo "Running publish step.";
